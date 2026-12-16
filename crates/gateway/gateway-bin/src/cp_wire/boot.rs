@@ -842,6 +842,12 @@ impl LocalSlots {
         }
         // :2145 start the stopped container.
         if existing.is_some() {
+            // A container created before the passwd/group files existed binds the same paths.
+            if !kvm {
+                if let Err(e) = ensure_custom_user_etc(&self.root(), &from_serde(vm), &self.env) {
+                    return refuse(e);
+                }
+            }
             if let Err(e) = self.start_container(&name, &id, kvm && !node).await {
                 return refuse(e);
             }
@@ -937,25 +943,9 @@ impl LocalSlots {
             }
         }
         let etc_dir = Path::new(&computer.dir).join("system").join("etc");
-        // `dockerSlotUserArgs` (vm-runtime.mjs:1566): a custom-username Docker slot bind-mounts
-        // `runtime-etc/{passwd,group}` over `/etc`, so they must exist as files before the
-        // container is created (otherwise Docker auto-creates directories and runc fails).
         if !kvm {
-            let mode = vm2_slot::kind::ModeOpts::default();
-            if vm2_slot::kind::slot_user(&js, &mode, &self.env) != vm2_slot::kind::DEFAULT_SLOT_USER {
-                let user = vm2_slot::owner::runtime_user(&js, &self.env);
-                let (u, g) = user.split_once(':').unwrap_or((user.as_str(), ""));
-                if let Err(e) = vm2_slot::identity::projection::ensure_docker_slot_passwd_files(
-                    &self.root(),
-                    &js,
-                    &JsValue::from(u),
-                    &JsValue::from(g),
-                    "",
-                    "",
-                    &self.env,
-                ) {
-                    return refuse(format!("slot passwd/group files: {e}"));
-                }
+            if let Err(e) = ensure_custom_user_etc(&self.root(), &js, &self.env) {
+                return refuse(e);
             }
         }
         let regular_etc_targets = if kvm {
@@ -1084,6 +1074,43 @@ impl LocalSlots {
         self.runtime_patch(vm, Some(&ex.inspected.info), &mem, worker);
         json!({ "ok": true, "action": "reloaded", "runtime": vm["runtime"], "restart_kernel": true })
     }
+}
+
+/// `dockerSlotUserArgs` (vm-runtime.mjs:1566): a custom-username Docker slot bind-mounts
+/// `runtime-etc/{passwd,group}` over `/etc`, so both must exist as regular files before the
+/// container is created or started. A failed earlier start leaves empty directories there
+/// (Docker auto-creates missing bind sources), which runc then refuses to mount on a file.
+fn ensure_custom_user_etc(root: &str, js: &JsValue, env: &SlotEnv) -> Result<(), String> {
+    let mode = vm2_slot::kind::ModeOpts::default();
+    if vm2_slot::kind::slot_user(js, &mode, env) == vm2_slot::kind::DEFAULT_SLOT_USER {
+        return Ok(());
+    }
+    let id = js.get("id").map(JsValue::to_js_string).unwrap_or_default();
+    if id.is_empty() {
+        return Ok(());
+    }
+    let etc = Path::new(&vm2_slot::identity::computer::fingerprint_dir(root, &id)).join("runtime-etc");
+    for f in ["passwd", "group"] {
+        let p = etc.join(f);
+        if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
+            // Only an empty auto-created directory is removed; anything else is an error.
+            std::fs::remove_dir(&p)
+                .map_err(|e| format!("slot passwd/group: cannot replace directory {}: {e}", p.display()))?;
+        }
+    }
+    let user = vm2_slot::owner::runtime_user(js, env);
+    let (u, g) = user.split_once(':').unwrap_or((user.as_str(), ""));
+    vm2_slot::identity::projection::ensure_docker_slot_passwd_files(
+        root,
+        js,
+        &JsValue::from(u),
+        &JsValue::from(g),
+        "",
+        "",
+        env,
+    )
+    .map(|_| ())
+    .map_err(|e| format!("slot passwd/group files: {e}"))
 }
 
 trait ModeCompat {
