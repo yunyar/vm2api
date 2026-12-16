@@ -1,0 +1,29 @@
+# 二开镜像：在官方镜像上替换为本仓库编译的 kin-gateway（Rust 控制面）。
+# 官方镜像的 entrypoint 每次启动会把 /opt/vm2api/image-bin/* 复制到挂载的 bin/，
+# 所以只需要覆盖 image-bin/kin-gateway。
+#
+# 构建（在服务器上）：
+#   docker build -f Dockerfile.custom \
+#     --build-arg BASE_IMAGE=ghcr.io/dofastted/vm2api:v2.0.213 \
+#     -t vm2api-custom:<git-sha> .
+ARG BASE_IMAGE=ghcr.io/dofastted/vm2api:v2.0.213
+ARG RUST_IMAGE=rust:1.98-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e
+
+FROM --platform=linux/amd64 ${RUST_IMAGE} AS gateway
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml mise.toml ./
+COPY crates/ ./crates/
+COPY config/claude-code-spec.json ./config/claude-code-spec.json
+COPY migrations/ ./migrations/
+COPY legacy/node/src/lib/admin/codex-kernel-updates.json ./legacy/node/src/lib/admin/codex-kernel-updates.json
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target \
+    RUSTUP_TOOLCHAIN=1.98.0 cargo build --release --locked --bin kin-gateway \
+  && cp target/release/kin-gateway /kin-gateway
+
+FROM ${BASE_IMAGE}
+ARG CUSTOM_REVISION=unknown
+COPY --from=gateway /kin-gateway /opt/vm2api/image-bin/kin-gateway
+LABEL org.opencontainers.image.title="vm2api (custom)" \
+      vm2api.custom.revision="${CUSTOM_REVISION}"
