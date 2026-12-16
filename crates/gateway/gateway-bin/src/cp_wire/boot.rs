@@ -937,6 +937,27 @@ impl LocalSlots {
             }
         }
         let etc_dir = Path::new(&computer.dir).join("system").join("etc");
+        // `dockerSlotUserArgs` (vm-runtime.mjs:1566): a custom-username Docker slot bind-mounts
+        // `runtime-etc/{passwd,group}` over `/etc`, so they must exist as files before the
+        // container is created (otherwise Docker auto-creates directories and runc fails).
+        if !kvm {
+            let mode = vm2_slot::kind::ModeOpts::default();
+            if vm2_slot::kind::slot_user(&js, &mode, &self.env) != vm2_slot::kind::DEFAULT_SLOT_USER {
+                let user = vm2_slot::owner::runtime_user(&js, &self.env);
+                let (u, g) = user.split_once(':').unwrap_or((user.as_str(), ""));
+                if let Err(e) = vm2_slot::identity::projection::ensure_docker_slot_passwd_files(
+                    &self.root(),
+                    &js,
+                    &JsValue::from(u),
+                    &JsValue::from(g),
+                    "",
+                    "",
+                    &self.env,
+                ) {
+                    return refuse(format!("slot passwd/group files: {e}"));
+                }
+            }
+        }
         let regular_etc_targets = if kvm {
             false
         } else {
