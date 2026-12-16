@@ -917,12 +917,13 @@ pub fn resolve_slot_claude(
                         cc.clone()
                     }
                 }
-                None => if wrap {
-                    CONTAINER_CLI_NODE_BIN
-                } else {
-                    CONTAINER_CC_NODE_BIN
-                }
-                .to_string(),
+                // `slotCliNodeBin(vm)` / `slotCcNodeBin(vm)`: the bins live under the slot's
+                // own home, which is `/home/<username>` for custom-username Docker slots.
+                None => format!(
+                    "{}/.kin/{}",
+                    slot_home(vm, &ModeOpts::default(), env),
+                    if wrap { "cli-node" } else { "cc-node" }
+                ),
             },
             native: false,
             headless_bridge: false,
