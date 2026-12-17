@@ -4,9 +4,9 @@
 #
 # 构建（在服务器上）：
 #   docker build -f Dockerfile.custom \
-#     --build-arg BASE_IMAGE=ghcr.io/dofastted/vm2api:v2.0.213 \
+#     --build-arg BASE_IMAGE=ghcr.io/dofastted/vm2api:v2.0.216 \
 #     -t vm2api-custom:<git-sha> .
-ARG BASE_IMAGE=ghcr.io/dofastted/vm2api:v2.0.213
+ARG BASE_IMAGE=ghcr.io/dofastted/vm2api:v2.0.216
 ARG RUST_IMAGE=rust:1.98-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e
 
 FROM --platform=linux/amd64 ${RUST_IMAGE} AS gateway
